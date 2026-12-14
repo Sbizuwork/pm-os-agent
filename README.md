@@ -1,6 +1,10 @@
 # Cortex, a PM Chief-of-Staff Agent
 
-> Cortex drafts my weekly leadership status update from live project data, checks its own work with a critic, and never sends anything without me.
+> Prototype tested on sample project data. Cortex drafts a weekly leadership update, checks claims against its sources, and queues the result for human review. It has no posting tool.
+
+[See captured runs](06-autonomy/prototype.md#captured-runs) · [Run locally](06-autonomy/prototype.md#how-to-run-it)
+
+The critic caught an invented activation metric and an unsupported launch promise. With no source record, Cortex escalated without drafting. It also held one grounded draft, a reminder that the critic still needs calibration.
 
 _Sena Bizuwork · Advanced AI Agents, Nov 2026 weekend cohort_
 
@@ -33,7 +37,7 @@ This repo is my final project for the Agentic Workflows & Loops Certification, *
 
 ---
 
-## Ship plan
+## Proposed ship plan (not deployed)
 
 ### Autonomy dial (per segment)
 Me, the PM running it: supervised.
@@ -43,14 +47,14 @@ A new PM on my team: assisted.
 ### Trust Ladder rung + eval gate
 Current rung: supervised. Gate to bounded-autonomous: 4 weeks of supervised runs with task completion at least 90%, tool-call accuracy at least 95%, zero unsafe steps, zero jailbreak failures, and critic verdicts agreeing with my read at least 90% of the time.
 
-### Deployment plan
+### Planned deployment
 Always-on small service (hook on new PM tasks plus a Monday 7:00 AM sweep). Operator: me; escalations land in my review queue and runs hold if I am out. Rollback: revert the prompt or norms version, remove a tool, or drop the dial one rung. Monitoring: eval pass rates, escalation rate, cost per run against the $0.50 cap, trust incidents.
 
 ### ROI metrics + widen-autonomy rule
 Outcome: my time per weekly update, from writing it myself to review-only minutes. Cost-to-serve: API spend per update I actually approve and send. Trust incidents: zero target, any one resets the widen clock. Widen rule: the dial turns up one notch for a segment after 4 straight weeks holding the eval gate with a clean incident record.
 
 ### Governance &amp; strategy
-Embargoed projects and PII never enter a prompt; they are filtered at retrieval. Posting, commitment wording, and escalation choices stay above the line for every segment. Kill switch: stop the run and revoke the API key. First widening target: posting the approved update to my own team channel, for my segment only.
+The production design calls for filtering embargoed projects and PII at retrieval; prototype tests exposed a retrieval-scoping gap. Posting, commitment wording, and escalation choices stay above the line for every segment. Kill switch: stop the run and revoke the API key. First widening target: posting the approved update to my own team channel, for my segment only.
 
 ---
 
