@@ -4,7 +4,17 @@
 
 [See captured runs](06-autonomy/prototype.md#captured-runs) · [Run locally](06-autonomy/prototype.md#how-to-run-it)
 
-The critic caught an invented activation metric and an unsupported launch promise. With no source record, Cortex escalated without drafting. It also held one grounded draft, a reminder that the critic still needs calibration.
+## 60-second case study
+
+**The product decision.** I designed Cortex to prepare a weekly leadership update for review. It can suggest wording and backlog items, but it cannot publish or make commitments.
+
+| Sample test | What happened |
+| --- | --- |
+| [Invented metric](06-autonomy/prototype.md#m3-the-critic-rejecting-a-bad-draft) | The test draft said activation jumped to **58%**. The source showed **41%**. The critic rejected the draft and flagged an unsupported launch commitment. |
+| [Grounded draft](06-autonomy/prototype.md#m4-grounded-run-on-the-ingested-data-pack) | The source supported the increase from **41% to 43%**, but the critic read “next sprint” as a promise and held the draft. The check was too strict. |
+| [Missing records](06-autonomy/prototype.md#m4-the-withheld-source-case) | Cortex escalated without generating a draft. |
+
+**Before a pilot.** I would limit retrieval to the project being summarized, test the difference between tentative plans and confirmed commitments, and measure how often the critic blocks a valid draft alongside how often it misses an unsupported claim. I would keep publication out of the prototype and compare review time with the time it takes to write an update manually. These are proposed pilot measures, not demonstrated savings.
 
 _Sena Bizuwork · Advanced AI Agents, Nov 2026 weekend cohort_
 
