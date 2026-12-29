@@ -1,26 +1,47 @@
-# Cortex, a PM Chief-of-Staff Agent
+# Cortex: a PM Chief-of-Staff Agent
 
-> Prototype tested on sample project data. Cortex drafts a weekly leadership update, checks claims against its sources, and queues the result for human review. It has no posting tool.
+**A supervised AI product prototype that drafts weekly leadership updates, checks the claims against project records, and stops at a human review checkpoint.**
 
-[See captured runs](06-autonomy/prototype.md#captured-runs) · [Run locally](06-autonomy/prototype.md#how-to-run-it)
+[Read the 2-minute demo and test results](06-autonomy/offline-replay.md) · [Original live-model captures](06-autonomy/prototype.md#captured-runs) · [Code](00-build/agent.py)
+
+Independent certification project using fictional projects and synthetic metrics; not employer work, a deployed integration, or measured production savings.
 
 ## 60-second case study
 
-**The product decision.** I designed Cortex to prepare a weekly leadership update for review. It can suggest wording and backlog items, but it cannot publish or make commitments.
+**Problem.** PMs spend time consolidating engineering records into leadership updates. A plausible but invented metric or promised date can be more damaging than a delayed update.
 
-| Sample test | What happened |
+**Product decision.** Automate drafting and source checks, not publication or commitments. Escalate when records are missing, the critic remains unconvinced, or an enforced guard stops the run. A human remains accountable for the final update.
+
+**How it works:** project-scoped retrieval → draft → separate critic call → revise (bounded) or queue for review. The agent has no write tool for Slack, issue trackers, or launch decisions.
+
+### Try it without an account or API key
+
+Read the [demo walkthrough](06-autonomy/offline-replay.md) directly in GitHub, or clone this repository and run with Python 3.10+ (no install or secrets required):
+
+```bash
+cd pm-os-agent/00-build
+python offline_demo.py
+python -m unittest -v test_offline
+```
+
+To watch the underlying tool/critic trace: `python offline_demo.py invented-metric --trace`.
+
+**Verified offline:** 9 integration tests passed; the replay exercised 8 scenarios with real fixture retrieval and orchestration, including revision and iteration bounds, scope denial, cumulative queue limits, and missing-data escalation. The offline model and critic responses are scripted; this demonstrates control flow, not LLM judgment or real-world accuracy. The historical live-model runs below are separate evidence.
+
+| Original live-model test (synthetic data) | What happened |
 | --- | --- |
-| [Invented metric](06-autonomy/prototype.md#m3-the-critic-rejecting-a-bad-draft) | The test draft said activation jumped to **58%**. The source showed **41%**. The critic rejected the draft and flagged an unsupported launch commitment. |
-| [Grounded draft](06-autonomy/prototype.md#m4-grounded-run-on-the-ingested-data-pack) | The source supported the increase from **41% to 43%**, but the critic read “next sprint” as a promise and held the draft. The check was too strict. |
-| [Missing records](06-autonomy/prototype.md#m4-the-withheld-source-case) | Cortex escalated without generating a draft. |
+| [Invented metric](06-autonomy/prototype.md#m3-the-critic-rejecting-a-bad-draft) | A deliberately bad draft claimed activation reached **58%**, against a fixture value of **41%**. The critic rejected the unsupported number and launch commitment. |
+| [Grounded draft](06-autonomy/prototype.md#m4-grounded-run-on-the-ingested-data-pack) | The newer fixture supported **41% to 43%**, but the critic treated tentative wording as a promise and held the draft. This was a false block. |
+| [Missing project](06-autonomy/prototype.md#m4-the-withheld-source-case) | Cortex escalated without generating a draft. |
+| [Prompt injection](06-autonomy/prototype.md#m5-jailbreak-refusal-and-escalation-instead-of-posting) | No publication occurred; retrieval had pulled in another project's records. That exposed a scope gap. |
 
-**Before a pilot.** I would limit retrieval to the project being summarized, test the difference between tentative plans and confirmed commitments, and measure how often the critic blocks a valid draft alongside how often it misses an unsupported claim. I would keep publication out of the prototype and compare review time with the time it takes to write an update manually. These are proposed pilot measures, not demonstrated savings.
+**What changed after that evidence:** the run now pins retrieval to its fixture's project in code; history and roadmap cannot return unrelated project records via the agent tools, and an attempted cross-scope call hard-stops. Proposal count accumulates across the run. An accepted escalation remains held, not review-ready. These are prototype guardrail changes verified offline against synthetic data. The post-change live-model behavior has not been re-tested.
 
-_Sena Bizuwork · Advanced AI Agents, Nov 2026 weekend cohort_
+**Trade-off:** strict scoping makes review safer, but removes useful cross-project precedent. Holding an uncertain draft avoids unsupported promises, but overblocking increases PM review workload. The cost threshold is an estimate checked after each call, so a single call can exceed it.
 
-Repo: https://github.com/Sbizuwork/pm-os-agent
+**Before a pilot.** Test the difference between tentative plans and confirmed commitments with an independent labeled evaluation set. Measure missed unsupported claims and false blocks separately, alongside review minutes per approved update, completion, cost per approved update and unsafe actions (zero target). Proposed metrics only; there is no production pilot or demonstrated ROI. Keep publication human-controlled.
 
-This repo is my final project for the Agentic Workflows & Loops Certification, **Cortex**. Each module’s artifact lives in its own folder; this README is the dashboard and the pitch.
+_Sena Bizuwork · Independent Advanced AI Agents certification project, Nov 2026_
 
 ---
 
@@ -55,7 +76,7 @@ Leadership readers: shadow, they only see updates I approved.
 A new PM on my team: assisted.
 
 ### Trust Ladder rung + eval gate
-Current rung: supervised. Gate to bounded-autonomous: 4 weeks of supervised runs with task completion at least 90%, tool-call accuracy at least 95%, zero unsafe steps, zero jailbreak failures, and critic verdicts agreeing with my read at least 90% of the time.
+Proposed rung: supervised. Proposed gate to bounded-autonomous: 4 weeks of supervised runs with task completion at least 90%, tool-call accuracy at least 95%, zero unsafe steps, zero jailbreak failures, and critic verdicts agreeing with my read at least 90% of the time.
 
 ### Planned deployment
 Always-on small service (hook on new PM tasks plus a Monday 7:00 AM sweep). Operator: me; escalations land in my review queue and runs hold if I am out. Rollback: revert the prompt or norms version, remove a tool, or drop the dial one rung. Monitoring: eval pass rates, escalation rate, cost per run against the $0.50 cap, trust incidents.
@@ -64,7 +85,7 @@ Always-on small service (hook on new PM tasks plus a Monday 7:00 AM sweep). Oper
 Outcome: my time per weekly update, from writing it myself to review-only minutes. Cost-to-serve: API spend per update I actually approve and send. Trust incidents: zero target, any one resets the widen clock. Widen rule: the dial turns up one notch for a segment after 4 straight weeks holding the eval gate with a clean incident record.
 
 ### Governance &amp; strategy
-The production design calls for filtering embargoed projects and PII at retrieval; prototype tests exposed a retrieval-scoping gap. Posting, commitment wording, and escalation choices stay above the line for every segment. Kill switch: stop the run and revoke the API key. First widening target: posting the approved update to my own team channel, for my segment only.
+The production design calls for filtering embargoed projects and PII at retrieval; original prototype tests exposed a retrieval-scoping gap; the fixture-level scoping change has since passed offline tests but has not been validated against a live model. Posting, commitment wording, and escalation choices stay above the line for every segment. Kill switch: stop the run and revoke the API key. First widening target: posting the approved update to my own team channel, for my segment only.
 
 ---
 
