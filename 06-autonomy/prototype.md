@@ -1,5 +1,7 @@
 # Prototype: Cortex PM Chief-of-Staff Agent
 
+> **Historical certification evidence (Nov 2026).** The captures below predate the portfolio hardening changes. For the current no-key replay, regression tests and limits of the new evidence, see [the offline walkthrough](offline-replay.md).
+
 
 > Module 6 · ★ Deliverable 1, the working agent demo
 >
