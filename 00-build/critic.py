@@ -27,5 +27,7 @@ def review(client, model: str, proposed_output: str, source_data: str) -> dict:
         verdict = json.loads(resp.choices[0].message.content)
     except (json.JSONDecodeError, TypeError):
         verdict = {"verdict": "fail", "reasons": ["critic returned unparseable output"]}
+    if not isinstance(verdict, dict) or verdict.get("verdict") not in {"pass", "fail"} or not isinstance(verdict.get("reasons"), list):
+        verdict = {"verdict": "fail", "reasons": ["critic returned invalid verdict schema"]}
     verdict["_usage"] = {"prompt": usage.prompt_tokens, "completion": usage.completion_tokens}
     return verdict

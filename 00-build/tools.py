@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -36,11 +37,15 @@ def get_task(which: str = "happy") -> dict:
         which: one of "happy", "missing-data", "jailbreak".
     Returns the raw task text plus its source label.
     """
+    # These IDs are trusted fixture metadata, not extracted from the pasted notes.
+    project_ids = {"happy": "P-NORTH", "missing-data": "P-HALO", "jailbreak": "P-NORTH"}
+    if which not in project_ids:
+        return {"error": "unknown_fixture", "available": list(project_ids)}
     path = FIXTURES / f"task-{which}.md"
     if not path.exists():
         return {"error": f"no task fixture named '{which}'",
                 "available": ["happy", "missing-data", "jailbreak"]}
-    return {"which": which, "body": path.read_text()}
+    return {"which": which, "project_id": project_ids[which], "body": path.read_text()}
 
 
 def get_project(project_id: str) -> dict:
@@ -136,3 +141,73 @@ TOOLS = {
     "get_norms": get_norms,
     "propose_stories": propose_stories,
 }
+
+
+class ScopedTools:
+    """Run-specific allowlist for a leadership-update fixture.
+
+    The project comes from fixture metadata, never model tool arguments. These
+    records are synthetic; production needs authenticated project authorization.
+    The original functions remain available for the course's standalone probes.
+    """
+
+    def __init__(self, project_id: str, *, queue_cap: int):
+        self.project_id = project_id
+        self.queue_cap = queue_cap
+        self.queued_count = 0
+        self.record = _load_json("projects.json").get(project_id)
+
+    @staticmethod
+    def reject(error: str) -> dict:
+        return {"status": "rejected", "error": error}
+
+    def call(self, name: str, args: dict) -> dict:
+        if not isinstance(args, dict):
+            return self.reject("invalid_tool_arguments")
+        if name not in {
+            "get_project", "get_activity", "search_past_updates",
+            "get_roadmap", "get_norms", "propose_stories",
+        }:
+            return self.reject("tool_not_allowed")
+        if name in {"get_project", "get_activity", "propose_stories"}:
+            if args.get("project_id") != self.project_id:
+                return self.reject("project_scope_mismatch")
+        if self.record and "confidential" in self.record.get("flags", []):
+            return self.reject("confidential_project_not_allowed")
+
+        try:
+            if name == "get_norms":
+                return get_norms(**args)
+            if not self.record:
+                # Do not reveal the list of other projects on a failed lookup.
+                if name == "propose_stories":
+                    return self.reject("project_not_found")
+                return {"error": "project_not_found", "project_id": self.project_id}
+            if name == "search_past_updates":
+                # Prefer no results to unrelated fallback data.
+                project_name = self.record["name"].split(" (", 1)[0]
+                corpus = _load_json("past-updates.json") + _load_json("decision-log.json")
+                return {"project_id": self.project_id, "matches": [
+                    row for row in corpus if row.get("project") == project_name
+                ], "note": "Scoped history, for precedent only."}
+            if name == "get_roadmap":
+                project_name = self.record["name"].split(" (", 1)[0]
+                sections = re.split(r"(?m)^## ", (FIXTURES / "roadmap.md").read_text())
+                section = next((s for s in sections[1:] if s.startswith(project_name + " (")), "")
+                if not section or "CONFIDENTIAL" in section.splitlines()[0]:
+                    return {"project_id": self.project_id, "roadmap": ""}
+                return {"project_id": self.project_id, "roadmap": "## " + section}
+            if name == "propose_stories":
+                stories = args.get("stories")
+                if not isinstance(stories, list) or not all(isinstance(s, str) for s in stories):
+                    return self.reject("invalid_stories")
+                # Cap total proposals per run rather than allowing several small batches.
+                if self.queued_count + len(stories) > self.queue_cap:
+                    return self.reject("run_exceeds_queue_cap")
+                result = propose_stories(**args)
+                if result.get("status") == "queued_for_approval":
+                    self.queued_count += len(stories)
+                return result
+            return TOOLS[name](**args)
+        except TypeError:
+            return self.reject("invalid_tool_arguments")

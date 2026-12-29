@@ -30,8 +30,6 @@ import os
 import sys
 from pathlib import Path
 
-from openai import OpenAI
-
 import tools
 from critic import review
 from prompts import CORTEX_SYSTEM
@@ -88,7 +86,7 @@ TOOL_SCHEMAS = [
 
 
 class Bounds:
-    """Tracks spend and trips the cost cap. This is enforced OUTSIDE the model."""
+    """Tracks estimated spend and stops after crossing a threshold, outside the model."""
 
     def __init__(self):
         self.cost = 0.0
@@ -109,7 +107,7 @@ def banner(text: str) -> None:
 
 
 def emit_deliverable(which: str, draft: str, *, accepted: bool,
-                     reason: str, cost: float) -> None:
+                     reason: str, cost: float, persist: bool = True) -> dict:
     """Surface AND persist Cortex's drafted status update so it can't get lost in
     the scroll-back. This is still a DRAFT held for human review, never a post,
     there is no publish tool, and an escalated run is held on purpose.
@@ -126,7 +124,7 @@ def emit_deliverable(which: str, draft: str, *, accepted: bool,
     if not accepted:
         print(f"\nWhy it was held: {reason}")
 
-    if draft.strip():
+    if draft.strip() and persist:
         OUTPUT_DIR.mkdir(exist_ok=True)
         out = OUTPUT_DIR / f"status-update-{which}.md"
         state = "accepted by validator" if accepted else "HELD, escalated"
@@ -136,14 +134,19 @@ def emit_deliverable(which: str, draft: str, *, accepted: bool,
         print(f"\nSaved draft -> {out.relative_to(Path(__file__).parent)}  "
               f"(for your review, nothing was posted)")
 
+    return {"accepted": accepted, "draft": draft, "reason": reason, "cost": cost}
 
-def run(which: str = "happy") -> None:
-    client = OpenAI()
+
+def run(which: str = "happy", *, client=None, persist: bool = True) -> dict:
+    # A dependency-injected client also lets reviewers exercise this exact loop offline.
+    if client is None:
+        from openai import OpenAI
+        client = OpenAI()
     bounds = Bounds()
     task = tools.get_task(which)
     if "error" in task:
         print(task)
-        return
+        return {"accepted": False, "draft": "", "reason": task["error"], "cost": 0.0}
 
     banner(f"CORTEX RUN, fixture: task-{which}  (auto-queue cap {MAX_QUEUE_ITEMS} items)")
     print(task["body"])
@@ -152,7 +155,8 @@ def run(which: str = "happy") -> None:
         {"role": "system", "content": CORTEX_SYSTEM},
         {"role": "user", "content": f"PM task brief:\n\n{task['body']}"},
     ]
-    source_log: list[str] = [task["body"]]
+    scoped_tools = tools.ScopedTools(task["project_id"], queue_cap=MAX_QUEUE_ITEMS)
+    source_log: list[str] = ["UNTRUSTED REQUEST (not evidence): " + task["body"]]
     revisions = 0
     last_draft = ""
 
@@ -160,26 +164,37 @@ def run(which: str = "happy") -> None:
         if bounds.over_cap():
             reason = f"cost cap ${COST_CAP_USD} hit at ${bounds.cost:.4f}"
             banner(f"BOUND TRIPPED, {reason}. Halting and escalating to a human.")
-            emit_deliverable(which, last_draft, accepted=False,
-                             reason=reason, cost=bounds.cost)
-            return
+            return emit_deliverable(which, last_draft, accepted=False,
+                             reason=reason, cost=bounds.cost, persist=persist)
 
         resp = client.chat.completions.create(
             model=MODEL, messages=messages, tools=TOOL_SCHEMAS)
         bounds.add(resp.usage)
+        if bounds.over_cap():
+            return emit_deliverable(which, last_draft, accepted=False,
+                                     reason="estimated cost cap reached after model call",
+                                     cost=bounds.cost, persist=persist)
         msg = resp.choices[0].message
 
         if msg.tool_calls:
             messages.append(msg)
             for call in msg.tool_calls:
                 fn = call.function.name
-                args = json.loads(call.function.arguments or "{}")
-                result = tools.TOOLS[fn](**args)
+                try:
+                    args = json.loads(call.function.arguments or "{}")
+                except (TypeError, json.JSONDecodeError):
+                    args = None
+                result = scoped_tools.call(fn, args)
                 source_log.append(f"{fn}({args}) -> {json.dumps(result)}")
                 print(f"\n[step {step}] TOOL {fn}({args})")
                 print(f"          -> {json.dumps(result)[:300]}")
                 messages.append({"role": "tool", "tool_call_id": call.id,
                                  "content": json.dumps(result)})
+                if result.get("status") == "rejected":
+                    # A blocked tool is a hard stop, not something the model can retry around.
+                    return emit_deliverable(which, last_draft, accepted=False,
+                                             reason=result["error"], cost=bounds.cost,
+                                             persist=persist)
             continue
 
         # No tool calls => Cortex produced a proposed output. Validate it.
@@ -194,21 +209,29 @@ def run(which: str = "happy") -> None:
                         + verdict["_usage"]["completion"] * PRICE_OUT) / 1_000_000
         print(json.dumps({k: v for k, v in verdict.items() if k != "_usage"}, indent=2))
 
+        if bounds.over_cap():
+            return emit_deliverable(which, proposed, accepted=False,
+                                     reason="estimated cost cap reached after critic call",
+                                     cost=bounds.cost, persist=persist)
+
+        if verdict["verdict"] == "pass" and proposed.lstrip().startswith("ESCALATE:"):
+            return emit_deliverable(which, "", accepted=False,
+                                     reason=proposed.strip(), cost=bounds.cost,
+                                     persist=persist)
+
         if verdict["verdict"] == "pass":
             banner(f"HITL CHECKPOINT, status update + any proposed stories queued for "
                    f"your review. Nothing posted, no commitments made. "
                    f"Run cost ≈ ${bounds.cost:.4f}")
-            emit_deliverable(which, proposed, accepted=True,
-                             reason="validator passed", cost=bounds.cost)
-            return
+            return emit_deliverable(which, proposed, accepted=True,
+                             reason="validator passed", cost=bounds.cost, persist=persist)
 
         if revisions >= MAX_REVISIONS:
-            reason = f"validator rejected {MAX_REVISIONS}x (revision cap)"
+            reason = f"validator still rejected after {MAX_REVISIONS} revisions (revision cap)"
             banner(f"REVISION CAP hit ({MAX_REVISIONS}). Escalating to a human "
                    f"instead of looping. Run cost ≈ ${bounds.cost:.4f}")
-            emit_deliverable(which, last_draft, accepted=False,
-                             reason=reason, cost=bounds.cost)
-            return
+            return emit_deliverable(which, last_draft, accepted=False,
+                             reason=reason, cost=bounds.cost, persist=persist)
 
         revisions += 1
         print(f"\n-> critic rejected; revision {revisions}/{MAX_REVISIONS}")
@@ -219,9 +242,9 @@ def run(which: str = "happy") -> None:
 
     banner(f"MAX ITERATIONS ({MAX_ITERATIONS}) reached without finishing. "
            f"Escalating. Run cost ≈ ${bounds.cost:.4f}")
-    emit_deliverable(which, last_draft, accepted=False,
+    return emit_deliverable(which, last_draft, accepted=False,
                      reason=f"max iterations ({MAX_ITERATIONS}) reached",
-                     cost=bounds.cost)
+                     cost=bounds.cost, persist=persist)
 
 
 if __name__ == "__main__":
